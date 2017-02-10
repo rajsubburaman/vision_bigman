@@ -1,0 +1,86 @@
+#ifndef _RRBOT_OPTFLOW_H
+#define _RRBOT_OPTFLOW_H
+
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <Eigen/Dense>
+#include <Eigen/Core>
+#include <Eigen/src/Core/DenseBase.h>
+#include "ros/ros.h"
+#include "std_msgs/String.h"
+#include "std_msgs/Float64.h"
+#include <std_msgs/Float64MultiArray.h>
+#include <sensor_msgs/Image.h>
+#include <std_srvs/Empty.h>
+#include <sstream>
+#include <iostream>
+#include <urdf/model.h>
+#include <rbdl/rbdl_config.h>
+#include <rbdl/rbdl.h>
+#include <rbdl/Model.h>
+#include <rbdl/addons/urdfreader/urdfreader.h>
+#include <rbdl/Joint.h>
+#include <map>
+#include <image_transport/image_transport.h>
+#include <cv_bridge/cv_bridge.h>
+#include <sensor_msgs/image_encodings.h>
+#include <opencv2/imgproc/imgproc.hpp>
+#include <opencv2/highgui/highgui.hpp>
+
+using namespace RigidBodyDynamics;
+using namespace Eigen;
+using namespace cv;
+
+static const std::string OPENCV_WINDOW = "Optical Flow";
+
+class rrbot_optflow
+{
+private:
+    // Nodel handle
+    ros::NodeHandle n;
+    image_transport::ImageTransport it_;
+    image_transport::Subscriber image_sub_;
+    //image_transport::Publisher image_pub_;
+
+    // Subscribers
+    ros::Subscriber sub1; // sub2, sub3, sub4, sub5, sub6, sub7, sub8;
+
+    // Publishers
+    ros::Publisher pub1, pub2;
+
+    // Services
+    ros::ServiceClient pause_Sim;
+    
+
+    // Sensor msgs   
+    sensor_msgs::ImageConstPtr cam1_img;
+
+
+    Model rob_mod;
+    VectorXd Q, Qd, Qdd;
+    std_msgs::Float64 msg1, msg2;
+    float dt, pixel_size;
+
+    Mat gray, prevGray, opt_image;
+    std::vector<cv::Point2f> points[2];
+    int MAX_COUNT;
+    bool needToInit;
+
+
+
+public:
+
+      rrbot_optflow(Model model0);
+      ~rrbot_optflow();
+      void init_Param();
+      void init_Subs();
+      void init_Pubs();
+      void init_Srvs();
+      void Init();     
+      void Publish_data();
+      void OptFlow_image();
+      void cam_Callback(const sensor_msgs::ImageConstPtr &msg_img);
+
+};
+#endif

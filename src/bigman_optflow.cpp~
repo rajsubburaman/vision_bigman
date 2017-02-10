@@ -1,0 +1,219 @@
+#include <bigman_optflow.h>
+#include "opencv2/video/tracking.hpp"
+#include "opencv2/imgproc/imgproc.hpp"
+#include "opencv2/highgui/highgui.hpp"
+
+#include <iostream>
+#include <ctype.h>
+
+using namespace cv;
+using namespace std;
+
+bigman_optflow::bigman_optflow(Model model0):it_(n)
+{
+    rob_mod = model0;
+    Q = VectorXd::Zero(rob_mod.dof_count);
+    Qd = VectorXd::Zero(rob_mod.dof_count);
+    Qdd = VectorXd::Zero(rob_mod.dof_count);
+
+    cv::namedWindow(OPENCV_WINDOW,WINDOW_NORMAL);
+
+
+    MAX_COUNT = 50;
+    pixel_size = 0.264; // in mm
+    needToInit = true;
+
+}
+
+bigman_optflow::~bigman_optflow()
+{
+    cv::destroyWindow(OPENCV_WINDOW);
+}
+
+void bigman_optflow::Init()
+{
+    init_Param();
+    init_Subs();
+    init_Pubs();
+    init_Srvs();
+}
+
+void bigman_optflow::init_Param()
+{
+    dt_count = 1;
+    dt = 0.001;
+    t1 = 0;
+}
+
+void bigman_optflow::init_Pubs()
+{
+    pub1 = n.advertise<std_msgs::Float64>("walkman/real_cam/pixel_x", 1);
+    pub2 = n.advertise<std_msgs::Float64>("walkman/real_cam/pixel_y", 1);
+    //image_pub_ = it_.advertise("/image_converter/output_video", 1);
+}
+
+void bigman_optflow::init_Subs()
+{
+    //sub1 = n.subscribe("bigman/camera1/image_raw", 1, &bigman_optflow::cam_Callback, this);
+    //image_sub_ = it_.subscribe("multisense/camera/left/image_raw", 1, &bigman_optflow::cam_Callback, this);
+// For real robot
+    image_sub_ = it_.subscribe("multisense/left/image_color", 1, &bigman_optflow::cam_Callback, this);
+
+    //sub1 = n.subscribe("multisense_sl/camera/left/image_raw", 1, &bigman_optflow::cam_Callback, this);
+    //image_sub_ = it_.subscribe("multisense_sl/camera/left/image_raw", 1, &bigman_optflow::cam_Callback, this);
+}
+
+void bigman_optflow::init_Srvs()
+{
+    pause_Sim = n.serviceClient<std_srvs::Empty>("gazebo/pause_physics");
+}
+
+void bigman_optflow::Publish_data()
+{
+    /*if(ros::Time::now().toSec()>90)
+    {
+        msg1.data = 0.75;
+        msg2.data = 0.0;
+    }
+    else
+    {
+        msg1.data = 0.0;
+        msg2.data = 0.0;
+    }*/
+
+   
+}
+
+void bigman_optflow::print_Vec(const char *filename, const VectorXf &vec2)
+{
+    std::ofstream outfile;
+    outfile.open(filename, std::ios_base::app);
+   // for(unsigned int i=0;i<vec2.size();i++)
+   // {
+        outfile << vec2[0]<<" "<<vec2[1]<<"\n";
+   // }
+}
+
+void bigman_optflow::UpdateSim_timestep()
+{
+    t2 = ros::Time::now().toSec();
+    dt = t2-t1;
+    t1=t2;    
+}
+
+void bigman_optflow::cam_Callback(const sensor_msgs::ImageConstPtr &msg_img)
+{
+    cv_bridge::CvImagePtr cv_ptr;
+    try
+    {
+        cv_ptr = cv_bridge::toCvCopy(msg_img, sensor_msgs::image_encodings::BGR8);
+    }
+    catch (cv_bridge::Exception& e)
+    {
+        ROS_ERROR("cv_bridge exception: %s", e.what());
+        return;
+    }
+
+    // Draw an example circle on the video stream
+    //if (cv_ptr->image.rows > 60 && cv_ptr->image.cols > 60)
+    //  cv::circle(cv_ptr->image, cv::Point(50, 50), 10, CV_RGB(255,0,0));
+
+    // Update GUI Window
+    //cv::imshow(OPENCV_WINDOW, cv_ptr->image);
+    //cv::waitKey(3);
+
+    // Output modified video stream
+    //image_pub_.publish(cv_ptr->toImageMsg());
+
+    opt_image = cv_ptr->image;
+    cvtColor(opt_image, gray, COLOR_BGR2GRAY);
+     std::cout<<"Gray image size: "<<gray.rows<<"x"<<gray.cols<<std::endl;
+    //cv::imshow("Optical Flow",opt_image);
+    //cv::waitKey(3);
+
+}
+
+
+void bigman_optflow::OptFlow_image()
+{
+    dt_count++;
+    TermCriteria termcrit(TermCriteria::COUNT|TermCriteria::EPS,20,0.03);
+    Size subPixWinSize(10,10), winSize(31,31);
+
+    MatrixXf fPts;
+    Vector2f pvel;
+    //std::cout<<"Sim step count: "<<dt_count<<std::endl;
+    UpdateSim_timestep();
+    if((opt_image.rows>0)&&(opt_image.cols>0))
+    {
+        std::cout<<"Enters feature loop"<<std::endl;
+        //std::cout<<"Status of needToInit: "<<needToInit<<std::endl;
+        if( needToInit )
+        {
+            // automatic initialization
+            std::cout<<"Enters initial feature extraction"<<std::endl;
+            goodFeaturesToTrack(gray, points[1], MAX_COUNT, 0.01, 10, Mat(), 3, 0, 0.04);
+            //if(points[1].size()>0)
+            //{
+                //needToInit = false;
+                std::cout<<"No. of features (extracted): "<<points[1].size()<<std::endl;
+                cornerSubPix(gray, points[1], subPixWinSize, Size(-1,-1), termcrit);
+            //}
+        }
+
+        else if( !points[0].empty() )
+        {
+            vector<uchar> status;
+            vector<float> err;
+            if(prevGray.empty())
+                gray.copyTo(prevGray);
+            std::cout<<"No. of features (updated): "<<points[1].size()<<std::endl;
+           // if(points[1].size()>0)
+           // {
+                calcOpticalFlowPyrLK(prevGray, gray, points[0], points[1], status, err, winSize,
+                        3, termcrit, 0, 0.001);
+                size_t i, k;
+                fPts = MatrixXf::Zero(points[1].size(),2);
+                Point2f temp1;
+                for( i = k = 0; i < points[1].size(); i++ )
+                {
+                    if( !status[i] )
+                        continue;
+
+                    temp1 = (points[1][i] - points[0][i])*0.264;
+                    fPts(i,0) =temp1.x/dt; fPts(i,1) =temp1.y/dt;
+                    points[1][k++] = points[1][i];
+                    circle( opt_image, points[1][i], 3, Scalar(0,255,0), -1, 8);
+                    line(opt_image, points[0][i], points[1][i],Scalar(255,0,0),1,8,0);
+                    //cv::circle(opt_image, points[1][i], 10, CV_RGB(255,0,0));
+                }
+                pvel = fPts.colwise().maxCoeff();
+                std::cout<<"Max velocity: "<<fPts.colwise().maxCoeff()<<std::endl;
+                points[1].resize(k);
+                print_Vec("real_vision_cl.txt",pvel); 
+                       
+           // }
+           // else
+           // {
+               // needToInit = true;
+           // }
+        }
+
+        needToInit = false;
+        cv::imshow("Optical Flow",opt_image);
+        cv::waitKey(3);
+
+        std::swap(points[1], points[0]);
+        cv::swap(prevGray, gray);
+
+        std_srvs::Empty srv;
+        Mat up_opt_image;
+        cv::swap(up_opt_image, opt_image);
+        if(pvel.maxCoeff()>=500)
+        {
+            // std::cout<<"Fall detected !!!"<<std::endl;
+            //pause_Sim.call(srv);
+        }
+    }
+
+}
